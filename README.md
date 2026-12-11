@@ -47,7 +47,7 @@ pipreqs --force --ignore .venv
      - slack://TokenA/TokenB/TokenC/
    ```
 
-1. Reddit configuration with your [app](https://www.reddit.com/prefs/apps) details, it is also [recommended](https://github.com/reddit-archive/reddit/wiki/API#rules) to put your username in the `agent` field but it can be anything you want. You can also configure the `notification_title` and `notification_body` with placeholders for details of the post. Available placeholders for notifications are: `{TITLE}`, `{SUBREDDIT}`, `{URL}`, `{FLAIR}`
+1. Reddit configuration with your [app](https://www.reddit.com/prefs/apps) details, it is also [recommended](https://github.com/reddit-archive/reddit/wiki/API#rules) to put your username in the `agent` field but it can be anything you want. You can also configure the `notification_title` and `notification_body` with placeholders for details of the post. Available placeholders for notifications are: `{TITLE}`, `{SUBREDDIT}`, `{URL}`, `{FLAIR}`, `{CATEGORY}` (the decision-model tag, e.g. `[JOB]` / `[SELLING]`; for `exempt` subreddits it is the post's flair)
 
    ```yaml
    reddit:
@@ -121,6 +121,10 @@ pipreqs --force --ignore .venv
               - "Boring Post"
               - "Bad Post"
      ```
+
+### Decision model tagging (optional)
+
+Add a top-level `classifier:` section pointing at any OpenAI-compatible chat endpoint (for example a local [9Router](https://github.com) instance serving `oc/jev-1.13-free`). Each post in a non-exempt subreddit is tagged `JOB` (hiring/seeking workers, incl. `[task]` gigs), `SELLING` (physical item for sale), or `OTHER` (selling services, looking for work, buying/wanted, discussion). Only `JOB`/`SELLING` posts are notified, with the tag available as `{CATEGORY}` in the notification templates. If the model is unreachable or replies unparseably, the title/flair filters below are used as a fallback. Mark a subreddit `exempt: true` to bypass tagging/filtering entirely — every post is sent, tagged with its flair.
 
 ### Optional
 

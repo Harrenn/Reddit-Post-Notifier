@@ -12,6 +12,7 @@ import praw
 import prawcore
 from praw.exceptions import PRAWException
 from prawcore.exceptions import PrawcoreException
+from classifier import DecisionClassifier, fallback_category
 from config_schema import Config
 
 from fifo import FIFOSet
@@ -48,13 +49,22 @@ def main():
 
     validate_subreddits(reddit_client, config.reddit.subreddits)
 
+    classifier = get_classifier(config.classifier)
+
     submission_ids = FIFOSet(max_size=10000)
     stream_submissions(
-        reddit_client, config.reddit, apprise_client, args.logging, submission_ids
+        reddit_client,
+        config.reddit,
+        apprise_client,
+        args.logging,
+        submission_ids,
+        classifier,
     )
 
 
-def stream_submissions(reddit, reddit_config, apprise_client, logging, submission_ids):
+def stream_submissions(
+    reddit, reddit_config, apprise_client, logging, submission_ids, classifier=None
+):
     """Monitor and process new Reddit submissions in given subreddits."""
     subreddits = reddit_config.subreddits
     subs = []
@@ -75,7 +85,9 @@ def stream_submissions(reddit, reddit_config, apprise_client, logging, submissio
                 if submission.id in submission_ids:
                     continue
                 submission_ids.add(submission.id)
-                process_submission(submission, reddit_config, apprise_client, logging)
+                process_submission(
+                    submission, reddit_config, apprise_client, logging, classifier
+                )
 
         except KeyboardInterrupt:
             sys.exit("\tStopping application, bye bye")
@@ -90,13 +102,12 @@ def stream_submissions(reddit, reddit_config, apprise_client, logging, submissio
             time.sleep(30)
 
 
-def process_submission(submission, reddit_config, apprise_client, logging):
+def process_submission(
+    submission, reddit_config, apprise_client, logging, classifier=None
+):
     """Notify if given submission matches search."""
     print_submission(submission)
-    title = submission.title
-    flair = submission.link_flair_text
     sub = submission.subreddit.display_name
-    processed = False
 
     # Skip if submission is older than 24 hours
     now = datetime.datetime.now(datetime.timezone.utc).timestamp()
@@ -105,19 +116,67 @@ def process_submission(submission, reddit_config, apprise_client, logging):
 
     for sub_dict in reddit_config.subreddits:
         for sub_name, config in sub_dict.items():
-            if (
-                sub.lower() == sub_name.lower()
-                and not processed
-                and matches(config, title, flair)
-            ):
-                processed = True
-                notify(
-                    apprise_client,
-                    reddit_config,
-                    submission,
-                )
-                if logging.lower() == "true":
-                    print_submission(submission, prefix="MATCH:")
+            if sub.lower() != sub_name.lower():
+                continue
+            category = resolve_category(submission, sub_name, config, classifier)
+            if category is None:
+                return
+            notify(
+                apprise_client,
+                reddit_config,
+                submission,
+                category,
+            )
+            if logging.lower() == "true":
+                print_submission(submission, prefix="MATCH:")
+            return
+
+
+def resolve_category(submission, sub_name, config, classifier=None):
+    """Return the Telegram tag label for a submission, or None to skip.
+
+    Exempt subreddits are tagged with their flair. Otherwise the
+    decision model tag decides (JOB/SELLING pass, OTHER skips); if
+    the model is unavailable, fall back to the configured title/flair
+    filters plus deterministic category rules.
+    """
+    title = submission.title
+    flair = submission.link_flair_text
+
+    if config.exempt:
+        return flair or sub_name
+
+    if classifier is not None:
+        tag = classifier.classify(
+            sub_name,
+            title,
+            flair,
+            getattr(submission, "selftext", "") or "",
+        )
+        if tag is not None:
+            return tag if tag in ("JOB", "SELLING") else None
+        print("Classifier unavailable; using fallback filters.")
+
+    if not matches(config, title, flair):
+        return None
+    category = fallback_category(sub_name, title, flair)
+    return category if category in ("JOB", "SELLING") else None
+
+
+def get_classifier(classifier_config):
+    """Return a DecisionClassifier from config, or None if disabled."""
+    if classifier_config is None or not classifier_config.enabled:
+        return None
+    print(
+        f"Decision classifier: {classifier_config.model} "
+        f"at {classifier_config.base_url}"
+    )
+    return DecisionClassifier(
+        base_url=classifier_config.base_url,
+        model=classifier_config.model,
+        api_key=classifier_config.api_key or "",
+        timeout=classifier_config.timeout or 30,
+    )
 
 
 def print_submission(submission, prefix=None):
@@ -174,13 +233,14 @@ def matches(config, title, flair):
     return True
 
 
-def notify(apprise_client, reddit_config, submission):
+def notify(apprise_client, reddit_config, submission, category=""):
     """Send apprise notification."""
     mapping = {
         "TITLE": submission.title,
         "SUBREDDIT": submission.subreddit.display_name,
         "URL": "https://www.reddit.com" + submission.permalink,
         "FLAIR": submission.link_flair_text or "",
+        "CATEGORY": f"[{category}]" if category else "",
     }
     title = render_template(reddit_config.notification_title, mapping)
     body = render_template(reddit_config.notification_body, mapping)

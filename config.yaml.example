@@ -3,11 +3,23 @@ apprise:
   - join://apikey/device
   - slack://TokenA/TokenB/TokenC/
   
+# Optional: decision-model tagging (e.g. jev). The model tags each
+# post JOB (hiring/seeking workers), SELLING (physical item for
+# sale), or OTHER (everything else); only JOB/SELLING are sent,
+# with the tag in the Telegram title via {CATEGORY}. If the model
+# is unreachable, title/flair fallback rules below are used instead.
+classifier:
+  enabled: true
+  base_url: "http://127.0.0.1:20128/v1"
+  model: "oc/jev-1.13-free"
+  api_key: "your-api-key"
+  timeout: 30
+
 reddit:
   client: xxxxxxxxxx
   secret: xxxxxxxxxxxxxxxxxxxx_xxxxxxxxxx
   agent: reddit-post-notifier (u/xxxxxx)
-  notification_title: "{SUBREDDIT} - {TITLE}"
+  notification_title: "{CATEGORY} {SUBREDDIT} - {TITLE}"
   notification_body: "{URL}"
     
   subreddits:
